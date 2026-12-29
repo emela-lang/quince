@@ -1,4 +1,4 @@
-import Std.Http.Request.{Request, Get, Head, Post, Put, Delete, Options}
+import Std.Http.Request.{Request, Get, Head, Post, Put, Patch, Delete, Options}
 import Std.Http.Response.{Response}
 import Std.State.{State}
 import Std.Dynamic.{Decode, Encode}
@@ -179,4 +179,55 @@ fn wrong(input: Wrong) -> Item {
 fn check_finds_a_parameter_without_a_field() {
   bad: Api[{}] = Lib.new() |> Lib.get("/wrong/:id", wrong)
   assert Lib.check(bad) == ["GET /wrong/:id: the input `Wrong` has no field `id`"]
+}
+
+type Flag(enabled: Bool) derive Decode, Shaped
+
+fn read_flag(input: Flag) -> Bool { input.enabled }
+
+@test
+fn boolean_query_values_are_read_as_booleans() {
+  routes: Api[{}] = Lib.new() |> Lib.get("/flag", read_flag)
+  assert Lib.handle(routes, Request.new(Get, "http://localhost/flag?enabled=true")).body == "true"
+  assert Lib.handle(routes, Request.new(Get, "http://localhost/flag?enabled=false")).body == "false"
+}
+
+@test
+fn writes_with_output_default_to_200() {
+  routes: Api[{}] = Lib.new()
+    |> Lib.post("/items", create)
+    |> Lib.put("/items", create)
+    |> Lib.patch("/items", create)
+  [Post, Put, Patch].each(|method| {
+    req = Request(
+      body: "{\"name\":\"n\",\"count\":7}",
+      ..Request.new(method, "http://localhost/items"),
+    )
+    assert Lib.handle(routes, req).status == 200
+  })
+}
+
+@test
+fn options_without_get_does_not_offer_head() {
+  res = call(Request.new(Options, "http://localhost/items"))
+  assert res.header("allow") == Some("POST, OPTIONS")
+}
+
+fn echo(input: String) -> String { input }
+
+@test
+fn a_path_parameter_needs_a_record_input() {
+  routes: Api[{}] = Lib.new() |> Lib.get("/echo/:word", echo)
+  assert Lib.check(routes) == ["GET /echo/:word: the input `String` is not a record with fields"]
+}
+
+@test
+fn a_bad_boolean_points_to_the_query_field() {
+  routes: Api[{}] = Lib.new() |> Lib.get("/flag", read_flag)
+  ["1", "TRUE", "tru", "falsee"].each(|value| {
+    res = Lib.handle(routes, Request.new(Get, "http://localhost/flag?enabled=#{value}"))
+    assert res.status == 400
+    assert res.body.contains("\"field\":\"enabled\"")
+    assert res.body.contains("found text")
+  })
 }
